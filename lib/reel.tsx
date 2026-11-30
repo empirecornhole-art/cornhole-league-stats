@@ -16,7 +16,8 @@ import { recapSlug } from "./recapPath";
 /**
  * Builds a vertical (1080x1920) slideshow video of a week: a title card with the
  * champions, the week's photos and short clips, then a closing card. It is the
- * "Reel" the automatic poster sends to Instagram and Facebook.
+ * "Reel" the automatic poster sends to Instagram and Facebook. Videos play in full
+ * with their own sound (up to the reel's length cap).
  *
  * Runs in a server function: photos are prepared with sharp, each slide becomes a
  * short clip with ffmpeg, the clips are joined, and the result is uploaded to the
@@ -29,9 +30,12 @@ const H = 1920;
 const FPS = 30;
 const CARD_SECONDS = 3;
 const PHOTO_SECONDS = 2.4;
-const CLIP_SECONDS = 5;
+// Videos play in full, with their own sound. This only caps the whole reel so it stays
+// under Instagram's 3 minute Reel limit; a video that doesn't fit is cut at the limit.
+const MAX_REEL_SECONDS = 170;
+const MIN_VIDEO_SECONDS = 3;
 const MAX_PHOTOS = 10;
-const MAX_CLIPS = 3;
+const MAX_CLIPS = 4;
 const MAX_CLIP_BYTES = 250 * 1024 * 1024;
 
 export type ReelMedia = { url: string; kind: "photo" | "video" };
@@ -158,23 +162,53 @@ async function downloadToFile(url: string, file: string) {
   await pipeline(Readable.fromWeb(res.body as any), createWriteStream(file));
 }
 
-const videoArgs = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", String(FPS), "-an"];
+// Every segment carries an AAC track (silent for photos) so they join cleanly and keep video sound.
+const SILENCE = "anullsrc=channel_layout=stereo:sample_rate=44100";
+const encodeArgs = [
+  "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p", "-r", String(FPS),
+  "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+];
 
 async function stillClip(image: string, out: string, seconds: number) {
   const frames = Math.round(seconds * FPS);
   const fade = 7;
   await ffmpeg([
-    "-loop", "1", "-framerate", String(FPS), "-t", String(seconds), "-i", image,
+    "-loop", "1", "-framerate", String(FPS), "-i", image,
+    "-f", "lavfi", "-i", SILENCE,
     "-vf", `fade=t=in:s=0:n=${fade},fade=t=out:s=${frames - fade}:n=${fade},format=yuv420p`,
-    ...videoArgs, out,
+    "-map", "0:v", "-map", "1:a", ...encodeArgs, "-t", String(seconds), out,
   ]);
 }
 
-async function videoClip(input: string, out: string) {
+/** Length and whether it has sound, read from ffmpeg's own file report (there is no ffprobe here). */
+async function probe(file: string): Promise<{ seconds: number; hasAudio: boolean }> {
+  const bin = await ffmpegBinary();
+  const report = await new Promise<string>((resolve) => {
+    const child = spawn(bin, ["-hide_banner", "-i", file], { stdio: ["ignore", "ignore", "pipe"] });
+    let text = "";
+    child.stderr.on("data", (d) => (text += d));
+    child.on("error", () => resolve(text));
+    child.on("close", () => resolve(text)); // exits non-zero because no output file was given
+  });
+  const m = report.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  const seconds = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
+  return { seconds, hasAudio: /Stream #[^\n]*Audio:/.test(report) };
+}
+
+/** A whole video on the 1080x1920 frame: upright, fitted inside, over a dimmed blurred copy of itself. */
+async function videoClip(input: string, out: string, seconds: number, hasAudio: boolean) {
+  const picture =
+    `[0:v]split=2[bg][fg];` +
+    `[bg]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,boxblur=6:2,scale=${W}:${H},eq=brightness=-0.25[b];` +
+    `[fg]scale=${W}:${H}:force_original_aspect_ratio=decrease[f];` +
+    `[b][f]overlay=(W-w)/2:(H-h)/2,fps=${FPS},setsar=1,fade=t=in:s=0:n=6,format=yuv420p[v]`;
+  const sound = hasAudio ? `;[0:a]aresample=44100,aformat=channel_layouts=stereo[a]` : "";
   await ffmpeg([
-    "-t", String(CLIP_SECONDS), "-i", input,
-    "-vf", `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,fps=${FPS},setsar=1,fade=t=in:s=0:n=6,format=yuv420p`,
-    ...videoArgs, out,
+    "-i", input,
+    ...(hasAudio ? [] : ["-f", "lavfi", "-i", SILENCE]),
+    "-filter_complex", picture + sound,
+    "-map", "[v]", "-map", hasAudio ? "[a]" : "1:a",
+    ...encodeArgs, "-t", String(seconds), out,
   ]);
 }
 
@@ -213,6 +247,10 @@ export async function renderReel(
   }
   if (!chosen.length) throw new Error("There are no photos or videos for this week to build a reel from.");
 
+  // Whatever the cards and photos don't use is the time videos get to play in full.
+  const photosPlanned = chosen.filter((c) => c.kind === "photo").length;
+  let videoBudget = MAX_REEL_SECONDS - CARD_SECONDS * 2 - photosPlanned * PHOTO_SECONDS;
+
   const dir = await mkdtemp(path.join(os.tmpdir(), "reel-"));
   try {
     const segments: string[] = [];
@@ -243,9 +281,17 @@ export async function renderReel(
         } else {
           const source = path.join(dir, `v${name}.src`);
           await downloadToFile(item.url, source);
-          await videoClip(source, out);
-          add(out, CLIP_SECONDS);
-          clipsUsed++;
+          const info = await probe(source);
+          if (!info.seconds) throw new Error("Couldn't read the video's length.");
+          const length = Math.floor(Math.min(info.seconds, videoBudget) * 10) / 10;
+          if (length < MIN_VIDEO_SECONDS) {
+            console.error("Reel: no room left for a video:", item.url);
+          } else {
+            await videoClip(source, out, length, info.hasAudio);
+            videoBudget -= length;
+            add(out, length);
+            clipsUsed++;
+          }
           await rm(source, { force: true });
         }
       } catch (error) {
@@ -263,12 +309,8 @@ export async function renderReel(
     const list = path.join(dir, "list.txt");
     await writeFile(list, segments.map((s) => `file '${s.replace(/\\/g, "/")}'`).join("\n"));
     const joined = path.join(dir, "reel.mp4");
-    // Instagram is happiest with an audio track, so add a silent one.
-    await ffmpeg([
-      "-f", "concat", "-safe", "0", "-i", list,
-      "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
-      "-shortest", "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", joined,
-    ]);
+    // Every segment already has its picture and sound (silent for photos), so just join them.
+    await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", joined]);
 
     return { buffer: await readFile(joined), seconds: Math.round(seconds), photos: photosUsed, clips: clipsUsed };
   } finally {
