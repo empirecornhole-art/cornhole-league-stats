@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAutoPostSettings, planAutoPost, runAutoPost, saveAutoPostSettings } from "../../../../lib/autoPost";
+import { getAutoPostSettings, getFollowSchedule, planAutoPost, runAutoPost, runFollowUpsNow, saveAutoPostSettings } from "../../../../lib/autoPost";
 import { listMedia } from "../../../../lib/media";
 import { getSavedRecap } from "../../../../lib/recapStore";
 import { buildReel } from "../../../../lib/reel";
@@ -18,7 +18,8 @@ export async function POST(req: Request) {
     if (body.action === "get") {
       const settings = await getAutoPostSettings();
       const plan = settings.tableMissing ? null : await planAutoPost(settings).catch(() => null);
-      return NextResponse.json({ ok: true, settings, plan });
+      const schedule = settings.tableMissing ? [] : await getFollowSchedule(settings).catch(() => []);
+      return NextResponse.json({ ok: true, settings, plan, schedule });
     }
 
     if (body.action === "save") {
@@ -28,8 +29,20 @@ export async function POST(req: Request) {
         instagram: body.instagram,
         style: body.style,
         delay_hours: body.delay_hours,
+        schedule: body.schedule,
       });
-      return NextResponse.json({ ok: true, settings, plan: await planAutoPost(settings).catch(() => null) });
+      return NextResponse.json({
+        ok: true,
+        settings,
+        plan: await planAutoPost(settings).catch(() => null),
+        schedule: await getFollowSchedule(settings).catch(() => []),
+      });
+    }
+
+    // Follow-up posts (Story, highlight, photo, standings, reminder): "check" lists what is due, "run" posts it.
+    if (body.action === "followups-check" || body.action === "followups-run") {
+      const result = await runFollowUpsNow({ dry: body.action === "followups-check" });
+      return NextResponse.json({ ...result, settings: await getAutoPostSettings() });
     }
 
     // Build the reel for one week and hand back its link, without posting anything.

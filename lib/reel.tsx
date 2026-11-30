@@ -74,20 +74,21 @@ async function ffmpeg(args: string[]) {
 
 // ---- title and closing cards (same look as the share card) ----
 
-async function brandAssets() {
+export async function brandAssets() {
   const logo = await readFile(path.join(process.cwd(), "public", "ec-logo.png"));
   const anton = await readFile(path.join(process.cwd(), "app", "fonts", "anton-400.ttf"));
   return { logoSrc: `data:image/png;base64,${logo.toString("base64")}`, anton };
 }
 
-async function renderCard(element: React.ReactElement, anton: Buffer): Promise<Buffer> {
-  const res = new ImageResponse(element, { width: W, height: H, fonts: [{ name: "Anton", data: anton, weight: 400, style: "normal" }] });
+export async function renderCard(element: React.ReactElement, anton: Buffer, width = W, height = H): Promise<Buffer> {
+  const res = new ImageResponse(element, { width, height, fonts: [{ name: "Anton", data: anton, weight: 400, style: "normal" }] });
   return Buffer.from(await res.arrayBuffer());
 }
 
-const shell = { width: "100%", height: "100%", display: "flex", background: "#070707", color: "#f5f5f0", fontFamily: "sans-serif" } as const;
+export const shell = { width: "100%", height: "100%", display: "flex", background: "#070707", color: "#f5f5f0", fontFamily: "sans-serif" } as const;
 
-async function titleCard(season: string, week: number, facts: RecapCardFacts): Promise<Buffer> {
+/** The vertical "Week N recap" card with the champions. Also used as the weekly Story. */
+export async function titleCard(season: string, week: number, facts: RecapCardFacts): Promise<Buffer> {
   const { logoSrc, anton } = await brandAssets();
   const rows: { label: string; value: string; note: string }[] = [];
   if (facts.switchChampion) rows.push({ label: "Switch", value: facts.switchChampion.name, note: facts.switchChampion.record });
@@ -141,14 +142,14 @@ async function closingCard(): Promise<Buffer> {
 // ---- slides ----
 
 /** A photo on a 1080x1920 frame: upright, fitted inside, over a dimmed blurred copy of itself. */
-async function photoFrame(input: Buffer): Promise<Buffer> {
+export async function photoFrame(input: Buffer, width = W, height = H): Promise<Buffer> {
   const upright = await sharp(input).rotate().toBuffer();
-  const background = await sharp(upright).resize(W, H, { fit: "cover" }).blur(38).modulate({ brightness: 0.55 }).toBuffer();
-  const foreground = await sharp(upright).resize(W, H, { fit: "inside", withoutEnlargement: false }).toBuffer();
+  const background = await sharp(upright).resize(width, height, { fit: "cover" }).blur(38).modulate({ brightness: 0.55 }).toBuffer();
+  const foreground = await sharp(upright).resize(width, height, { fit: "inside", withoutEnlargement: false }).toBuffer();
   return sharp(background).composite([{ input: foreground, gravity: "centre" }]).jpeg({ quality: 90 }).toBuffer();
 }
 
-async function download(url: string): Promise<Buffer> {
+export async function download(url: string): Promise<Buffer> {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error(`Couldn't download ${url} (${res.status}).`);
   return Buffer.from(await res.arrayBuffer());
@@ -196,7 +197,7 @@ async function probe(file: string): Promise<{ seconds: number; hasAudio: boolean
 }
 
 /** A whole video on the 1080x1920 frame: upright, fitted inside, over a dimmed blurred copy of itself. */
-async function videoClip(input: string, out: string, seconds: number, hasAudio: boolean) {
+async function videoClip(input: string, out: string, seconds: number, hasAudio: boolean, start = 0) {
   const picture =
     `[0:v]split=2[bg][fg];` +
     `[bg]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,boxblur=6:2,scale=${W}:${H},eq=brightness=-0.25[b];` +
@@ -204,12 +205,50 @@ async function videoClip(input: string, out: string, seconds: number, hasAudio: 
     `[b][f]overlay=(W-w)/2:(H-h)/2,fps=${FPS},setsar=1,fade=t=in:s=0:n=6,format=yuv420p[v]`;
   const sound = hasAudio ? `;[0:a]aresample=44100,aformat=channel_layouts=stereo[a]` : "";
   await ffmpeg([
+    ...(start > 0 ? ["-ss", String(start)] : []),
     "-i", input,
     ...(hasAudio ? [] : ["-f", "lavfi", "-i", SILENCE]),
     "-filter_complex", picture + sound,
     "-map", "[v]", "-map", hasAudio ? "[a]" : "1:a",
     ...encodeArgs, "-t", String(seconds), out,
   ]);
+}
+
+// ---- uploads and the highlight clip ----
+
+/** Puts a file in the public media store so Meta can fetch it by URL. Same path = replaced. */
+export async function uploadPublic(pathname: string, body: Buffer, contentType: string): Promise<string> {
+  const token = mediaToken();
+  if (!token) throw new Error("Photo/video storage isn't set up (MEDIA_READ_WRITE_TOKEN), so there's nowhere to put the file.");
+  const blob = await put(pathname, body, { access: "public", contentType, token, addRandomSuffix: false, allowOverwrite: true, cacheControlMaxAge: 60 });
+  return blob.url;
+}
+
+const HIGHLIGHT_SECONDS = 28;
+
+/**
+ * A short standalone Reel from one of the week's videos: up to 28 seconds with its own
+ * sound. A longer video is sampled from a little way in, past the setup.
+ */
+export async function buildHighlight(season: string, week: number, videoUrl: string): Promise<{ url: string; seconds: number }> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "highlight-"));
+  try {
+    const source = path.join(dir, "source");
+    await downloadToFile(videoUrl, source);
+    const info = await probe(source);
+    if (info.seconds < MIN_VIDEO_SECONDS) throw new Error("That video is too short for a highlight.");
+    const seconds = Math.floor(Math.min(info.seconds, HIGHLIGHT_SECONDS) * 10) / 10;
+    const start = info.seconds > HIGHLIGHT_SECONDS + 10 ? Math.min(info.seconds * 0.15, info.seconds - HIGHLIGHT_SECONDS) : 0;
+    const out = path.join(dir, "highlight.mp4");
+    await videoClip(source, out, seconds, info.hasAudio, start);
+    // faststart so it plays while it loads
+    const final = path.join(dir, "final.mp4");
+    await ffmpeg(["-i", out, "-c", "copy", "-movflags", "+faststart", final]);
+    const url = await uploadPublic(`reels/highlight-${recapSlug(season, week)}.mp4`, await readFile(final), "video/mp4");
+    return { url, seconds: Math.round(seconds) };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 // ---- the reel ----

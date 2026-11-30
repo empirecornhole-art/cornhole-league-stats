@@ -1,6 +1,28 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FOLLOW_KINDS, KIND_INFO, shortDay, type FollowKind, type FollowSchedule } from "../../lib/followSchedule";
+
+type FollowItem = { kind: FollowKind; label: string; date: string; state: string; note: string; key: string };
+
+const stateLabel: Record<string, string> = {
+  posted: "Posted",
+  due: "Goes out today",
+  scheduled: "Scheduled",
+  waiting: "After the recap posts",
+  missed: "Skipped",
+  unavailable: "Can't post",
+  off: "Off",
+};
+const stateColor: Record<string, string> = {
+  posted: "text-emerald-400",
+  due: "text-brand-orange",
+  scheduled: "text-brand-textSecondary",
+  waiting: "text-brand-textMuted",
+  missed: "text-amber-400",
+  unavailable: "text-amber-400",
+  off: "text-brand-textFaint",
+};
 
 type Settings = {
   enabled: boolean;
@@ -8,6 +30,7 @@ type Settings = {
   instagram: boolean;
   style: "reel" | "post";
   delay_hours: number;
+  schedule: FollowSchedule;
   last_run_at: string | null;
   last_result: string;
   tableMissing?: boolean;
@@ -36,6 +59,7 @@ export default function AutoPostPanel({ password, season, week }: { password: st
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [reelUrl, setReelUrl] = useState("");
+  const [schedule, setSchedule] = useState<FollowItem[]>([]);
 
   async function call(body: Record<string, any>) {
     const res = await fetch("/api/admin/auto-post", {
@@ -55,6 +79,7 @@ export default function AutoPostPanel({ password, season, week }: { password: st
         if (cancelled) return;
         setSettings(d.settings);
         setPlan(d.plan);
+        setSchedule(d.schedule || []);
       })
       .catch((e) => !cancelled && setMessage(e.message));
     return () => {
@@ -72,16 +97,23 @@ export default function AutoPostPanel({ password, season, week }: { password: st
       const d = await call({ action: "save", ...next });
       setSettings(d.settings);
       setPlan(d.plan);
+      setSchedule(d.schedule || []);
     } catch (e: any) {
       setSettings(settings);
       setMessage(e.message);
     }
   }
 
-  async function run(action: "check" | "run" | "preview") {
+  function saveKind(kind: FollowKind, patch: Partial<{ on: boolean; day: number }>) {
+    if (!settings) return;
+    save({ schedule: { ...settings.schedule, [kind]: { ...settings.schedule[kind], ...patch } } });
+  }
+
+  async function run(action: "check" | "run" | "preview" | "followups-check" | "followups-run") {
     setMessage("");
     setReelUrl("");
     if (action === "run" && !window.confirm("Post the newest published recap to your pages now? It goes live immediately.")) return;
+    if (action === "followups-run" && !window.confirm("Post every follow-up that is due right now (Story, photo, clip, standings, reminder)? They go live immediately.")) return;
     setBusy(action);
     try {
       const d = await call({ action, season, week: Number(week) });
@@ -92,6 +124,7 @@ export default function AutoPostPanel({ password, season, week }: { password: st
         setMessage(d.summary || "Done.");
         if (d.settings) setSettings(d.settings);
         if (d.plan) setPlan(d.plan);
+        if (d.schedule) setSchedule(d.schedule);
       }
     } catch (e: any) {
       setMessage(e.message);
@@ -174,6 +207,65 @@ export default function AutoPostPanel({ password, season, week }: { password: st
               )}
             </div>
           )}
+
+          <div className="mt-5 rounded-lg border border-white/10 bg-brand-panel p-3">
+            <div className="font-sans text-xs font-bold uppercase text-brand-textSecondary">Weekly schedule (follow-up posts)</div>
+            <p className="mt-1 font-sans text-xs text-brand-textMuted">
+              Besides the recap, these fill out the week. Posts go out at the daily run (about 11 AM Eastern). Each one posts once per week to the platforms
+              ticked above.
+            </p>
+            <div className="mt-3 space-y-2">
+              {FOLLOW_KINDS.map((kind) => {
+                const cfg = settings.schedule[kind];
+                const reminder = kind === "reminder";
+                return (
+                  <div key={kind} className="flex flex-wrap items-center gap-x-4 gap-y-1 font-sans text-xs text-brand-textSecondary">
+                    <label className="flex min-w-[15rem] items-center gap-2 font-bold">
+                      <input type="checkbox" checked={cfg.on} onChange={(e) => saveKind(kind, { on: e.target.checked })} />
+                      {KIND_INFO[kind].label}
+                    </label>
+                    <select value={cfg.day} onChange={(e) => saveKind(kind, { day: Number(e.target.value) })} className={box} disabled={!cfg.on}>
+                      {(reminder ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]).map((d) => (
+                        <option key={d} value={d}>
+                          {reminder
+                            ? `${d} day${d === 1 ? "" : "s"} before the event`
+                            : d === 0
+                              ? "Same day as the recap"
+                              : `${d} day${d === 1 ? "" : "s"} after the recap`}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-brand-textFaint">{KIND_INFO[kind].what}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {schedule.length > 0 && (
+              <div className="mt-4 border-t border-white/10 pt-3">
+                <div className="font-sans text-xs font-bold uppercase text-brand-textSecondary">Coming up</div>
+                <ul className="mt-2 space-y-1 font-sans text-xs">
+                  {schedule.map((item) => (
+                    <li key={item.kind} className="flex flex-wrap gap-x-3">
+                      <span className="w-24 text-brand-textSecondary">{item.date ? shortDay(item.date) : "–"}</span>
+                      <span className="min-w-[12rem] font-bold text-brand-text">{item.label}</span>
+                      <span className={stateColor[item.state] || ""}>{stateLabel[item.state] || item.state}</span>
+                      {item.note && <span className="text-brand-textFaint">{item.note}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button type="button" onClick={() => run("followups-check")} disabled={!!busy} className="rounded-full border border-white/20 px-5 py-2 font-sans text-xs font-bold uppercase text-brand-text hover:bg-white/10 disabled:opacity-40">
+                {busy === "followups-check" ? "Checking..." : "Check what's due"}
+              </button>
+              <button type="button" onClick={() => run("followups-run")} disabled={!!busy} className="rounded-full border border-white/20 px-5 py-2 font-sans text-xs font-bold uppercase text-brand-text hover:bg-white/10 disabled:opacity-40">
+                {busy === "followups-run" ? "Posting follow-ups..." : "Post what's due now"}
+              </button>
+            </div>
+          </div>
 
           {settings.last_run_at && (
             <p className="mt-3 font-sans text-xs text-brand-textFaint">
