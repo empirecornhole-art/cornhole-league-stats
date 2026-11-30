@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import SocialPanel from "./SocialPanel";
+import AutoPostPanel from "./AutoPostPanel";
 
 type Options = { season: string; weeks: number[] }[];
 
@@ -302,6 +303,7 @@ export default function RecapTab({ password }: { password: string }) {
       )}
 
       {hasText && season && week && <SocialPanel password={password} season={season} week={week} text={postText} />}
+      <AutoPostPanel password={password} season={season} week={week} />
     </div>
   );
 }
