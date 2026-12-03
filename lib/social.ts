@@ -218,6 +218,26 @@ export async function postToInstagram(caption: string, media: PostMedia[]) {
   return { postId: published.id as string, permalink };
 }
 
+// ---- Stories (a vertical picture that shows for 24 hours) ----
+
+export async function postStoryToFacebook(imageUrl: string) {
+  const { pageId, token } = config();
+  if (!pageId || !token) throw new Error("Facebook isn't set up yet (META_PAGE_ID / META_PAGE_ACCESS_TOKEN).");
+  const photo = await graph(`${pageId}/photos`, { url: imageUrl, published: "false" });
+  const story = await graph(`${pageId}/photo_stories`, { photo_id: photo.id });
+  const id = String(story.post_id || story.id || photo.id);
+  return { postId: id, permalink: `https://www.facebook.com/${pageId}` };
+}
+
+export async function postStoryToInstagram(imageUrl: string) {
+  const { igId, token } = config();
+  if (!igId || !token) throw new Error("Instagram isn't set up yet (META_IG_USER_ID / META_PAGE_ACCESS_TOKEN).");
+  const container = await graph(`${igId}/media`, { media_type: "STORIES", image_url: imageUrl });
+  await waitForContainer(container.id);
+  const published = await graph(`${igId}/media_publish`, { creation_id: container.id });
+  return { postId: String(published.id), permalink: "" };
+}
+
 // ---- Record of what was posted, so a week isn't posted twice by accident ----
 
 export async function getPriorPosts(season: string, week: number): Promise<PriorPost[]> {
