@@ -77,3 +77,9 @@ export function daysUntilDate(eventDate: string): number | null {
   if (Number.isNaN(to) || Number.isNaN(from)) return null;
   return Math.round((to - from) / 86_400_000);
 }
+
+/** e.g. "2026-11-29" -> "November 29, 2026" (special event pages and cards). */
+export function formatLongDate(eventDate: string): string {
+  const date = eventDateUtc(eventDate);
+  return date ? date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+}

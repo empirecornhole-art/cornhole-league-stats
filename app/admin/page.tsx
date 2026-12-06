@@ -8,8 +8,9 @@ import SettingsTab from "../../components/admin/SettingsTab";
 import MessagesTab from "../../components/admin/MessagesTab";
 import RecapTab from "../../components/admin/RecapTab";
 import MediaTab from "../../components/admin/MediaTab";
+import SpecialEventsTab from "../../components/admin/SpecialEventsTab";
 
-type Tab = "upload" | "recap" | "media" | "events" | "messages" | "settings";
+type Tab = "upload" | "recap" | "media" | "special" | "events" | "messages" | "settings";
 
 // The weekly routine runs top to bottom (results in, recap written, photos added),
 // so those three are numbered and grouped; the rest is occasional site upkeep.
@@ -25,6 +26,7 @@ const GROUPS: { label: string; tabs: { id: Tab; label: string; title: string; st
   {
     label: "Site",
     tabs: [
+      { id: "special", label: "Special events", title: "Special events" },
       { id: "events", label: "Events", title: "Events" },
       { id: "messages", label: "Messages", title: "Messages" },
       { id: "settings", label: "Site settings", title: "Site settings" },
@@ -187,6 +189,7 @@ export default function AdminPage() {
             {activeTab === "upload" && <UploadTab password={password} />}
             {activeTab === "recap" && <RecapTab password={password} />}
             {activeTab === "media" && <MediaTab password={password} role={isUploader ? "uploader" : "admin"} />}
+            {activeTab === "special" && <SpecialEventsTab password={password} />}
             {activeTab === "events" && <EventsTab password={password} />}
             {activeTab === "messages" && <MessagesTab password={password} />}
             {activeTab === "settings" && <SettingsTab password={password} />}

@@ -7,6 +7,7 @@ import type { EventRow } from "./events";
 import type { StorePreviewItem } from "./storePreview";
 import type { HomeRecap } from "./homeRecap";
 import type { HomeStandings } from "./homeStandings";
+import type { SpecialEventPage } from "./specialEvents";
 
 export function useDevMock(): boolean {
   return process.env.NODE_ENV === "development" && !process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -130,6 +131,81 @@ Alex Rivera went a perfect 4–0 with 94 points for and only 25 against, includi
     body,
     photos: Array.from({ length: 6 }, (_, i) => ({ id: `mock-${i}`, url: mockPhotoUrl(i), caption: `Sample photo ${i + 1}` })),
   };
+}
+
+// Two published special events in the same recap format the real ones use (invented names, newest first).
+export function mockSpecialEvents(): SpecialEventPage[] {
+  const regionalBody = [
+    `🏆 Harbor Regional – November 14, 2026 Recap 🏆`,
+    `The Harbor Regional ran doubles and singles at the Fire Hall, and both finals needed a bracket reset.`,
+    `This regional event opened with a warmup round robin for the 8 doubles teams, three games each. The doubles bracket followed, then singles.`,
+    `🔄 Warmup Round Robin
+Lantern Crew (Alex Rivera / Jordan Blake) and Back Porch (Sam Okafor / Casey Lindqvist) both finished 3–0. Lantern Crew outscored their three opponents 71–7.`,
+    `━━━━━━━━━━━━`,
+    `🔥 Doubles Champions
+Lantern Crew (Alex Rivera / Jordan Blake) followed their 3–0 warmup by going 4–1 to win the doubles bracket. They beat Corner Pocket 21–4, Back Porch 24–8 and Moss Hill 22–12 to take the king seat.`,
+    `🏆 Doubles Championship Match
+Moss Hill needed to win twice. Game 1 went 24–16 Moss Hill, forcing the reset. Game 2 went 22–5 Lantern Crew.`,
+    `🏁 Doubles Final Results
+🥇 Champions – Lantern Crew: Alex Rivera / Jordan Blake (4–1)
+🥈 Runner-Up – Moss Hill: Morgan Tate / Riley Brandt (4–2)
+🥉 3rd Place – Back Porch: Sam Okafor / Casey Lindqvist (3–2)`,
+    `━━━━━━━━━━━━`,
+    `🔥 Singles Champion
+Taylor Voss went 4–1 to win the 10-player singles bracket and beat Morgan Tate 21–20 in the deciding game.`,
+    `🏁 Singles Final Results
+🥇 Taylor Voss – 4–1
+🥈 Morgan Tate – 4–2
+🥉 Riley Brandt – 5–2`,
+    `🎯 Games of the Night
+• Doubles closest: Back Porch edged Corner Pocket 21–20
+• Singles closest and longest: Taylor Voss edged Morgan Tate 21–20 in 41 minutes`,
+    `📊 Singles – Event Stats
+• 10 players, 19 games
+• Total points scored: 609
+• Event PPR: 8.78
+• Bags in: 63.1% | on: 30.1% | off: 6.8%
+• 4-baggers: 113 (21.0% of rounds)
+• Average game: 17.5 min`,
+    `🙏 Thank You
+The Harbor Fire Department for letting us keep playing at the Fire Hall!`,
+  ].join("\n\n");
+
+  const charityBody = [
+    `🏆 Charity Cornhole Night – October 3, 2026 Recap 🏆`,
+    `A 12-team blind draw raised money for the local food pantry, and Logan Pierce and Blair Navarro won it at 5–1.`,
+    `🏁 Final Results
+🥇 Champions – Logan Pierce / Blair Navarro (5–1)
+🥈 Runner-Up – Kendall Frost / Sage Whitlock (4–2)
+🥉 3rd Place – Jamie Castellan / Drew Halvorsen (3–2)`,
+  ].join("\n\n");
+
+  return [
+    {
+      id: "mock-event-1",
+      slug: "2026-11-harbor-regional",
+      title: "Harbor Regional",
+      date: "2026-11-14",
+      location: "Harbor Fire Hall",
+      format: "Doubles and singles",
+      body: regionalBody,
+      excerpt: "The Harbor Regional ran doubles and singles at the Fire Hall, and both finals needed a bracket reset.",
+      updated: new Date().toISOString(),
+      photos: Array.from({ length: 5 }, (_, i) => ({ id: `mock-ev-${i}`, url: mockPhotoUrl(i), caption: `Sample photo ${i + 1}` })),
+    },
+    {
+      id: "mock-event-2",
+      slug: "2026-10-charity-cornhole-night",
+      title: "Charity Cornhole Night",
+      date: "2026-10-03",
+      location: "Community Center",
+      format: "Blind draw",
+      body: charityBody,
+      excerpt: "A 12-team blind draw raised money for the local food pantry, and Logan Pierce and Blair Navarro won it at 5–1.",
+      updated: new Date(Date.now() - 30 * 86400000).toISOString(),
+      photos: [],
+    },
+  ];
 }
 
 const money = (amount: string) => ({ amount, currencyCode: "USD" });

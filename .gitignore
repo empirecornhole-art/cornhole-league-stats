@@ -29,3 +29,8 @@ yarn-error.log*
 
 # local sample Scoreholio exports
 scoreholio-samples/
+
+# one-off event recap folders: only notes.md and recap.md are tracked (photos, videos and exports stay local)
+drafts/events/*/*
+!drafts/events/*/notes.md
+!drafts/events/*/recap.md
