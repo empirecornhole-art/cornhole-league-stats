@@ -892,7 +892,14 @@ function highestScore(scores: number[]) {
   return scores.length ? Math.max(...scores) : 0;
 }
 
-function buildPlayerWeekScores(rows: any[], playerName: string, scenarioWeek: string, projectedValue?: string) {
+// "lowest": the typed score is one more score for the player, so the best-9 rule
+// pushes out their lowest counted one (a missed week counts as nothing). It can
+// only help; a score below their lowest counted one changes nothing.
+// "week": the typed score goes into that specific week. For a week that hasn't
+// been played that's the same thing; for a played week it overwrites the real score.
+type ScenarioMode = "lowest" | "week";
+
+function buildPlayerWeekScores(rows: any[], playerName: string, mode: ScenarioMode, scenarioWeek: string, projectedValue?: string) {
   const byWeek = new Map<number, number>();
 
   for (const row of rows) {
@@ -902,16 +909,22 @@ function buildPlayerWeekScores(rows: any[], playerName: string, scenarioWeek: st
     byWeek.set(weekNumber, numberVal(row.Score));
   }
 
-  const scenarioWeekNumber = numberVal(scenarioWeek);
-  if (scenarioWeekNumber && projectedValue !== undefined && projectedValue !== "") {
-    byWeek.set(scenarioWeekNumber, numberVal(projectedValue));
+  if (projectedValue !== undefined && projectedValue !== "") {
+    if (mode === "lowest") {
+      // A week number no real week uses, so it's added alongside the real scores.
+      byWeek.set(-1, numberVal(projectedValue));
+    } else {
+      const scenarioWeekNumber = numberVal(scenarioWeek);
+      if (scenarioWeekNumber) byWeek.set(scenarioWeekNumber, numberVal(projectedValue));
+    }
   }
 
   return Array.from(byWeek.values());
 }
 
 function getCurrentRank(standings: { name: string; points: number }[], playerName: string) {
-  const index = standings.findIndex((row) => row.name === playerName);
+  const key = compact(playerName);
+  const index = standings.findIndex((row) => compact(row.name) === key);
   return index >= 0 ? index + 1 : null;
 }
 
@@ -1188,8 +1201,11 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [selectedStatsPlayers, setSelectedStatsPlayers] = useState<string[]>([]);
   const [statsPlayerFilter, setStatsPlayerFilter] = useState("");
-  const [scenarioWeek, setScenarioWeek] = useState("Week 12");
+  const [scenarioMode, setScenarioMode] = useState<ScenarioMode>("lowest");
+  const [scenarioWeek, setScenarioWeek] = useState("");
   const [scenarioInputs, setScenarioInputs] = useState<Record<string, string>>({});
+  // Row order is held still while a score box is being typed in, so the row doesn't jump away mid-keystroke.
+  const [scenarioFrozenOrder, setScenarioFrozenOrder] = useState<string[] | null>(null);
   const [careerSortKey, setCareerSortKey] = useState("totalPts");
   const [careerSortDirection, setCareerSortDirection] = useState<SortDirection>("desc");
   const [urlReady, setUrlReady] = useState(false);
@@ -1543,14 +1559,26 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
     [scenarioSeasonScores, seasonStandings]
   );
 
-  const scenarioWeeks = useMemo(() => {
-    const values = Array.from(new Set(scenarioSeasonScores.map((row) => getWeek(row)).filter(Boolean))).sort(weekSort);
-    return values.length ? values : ["Week 12"];
-  }, [scenarioSeasonScores]);
+  // Every week of the season is offered, played or not: the Scoreholio import only
+  // stores weeks that have happened, so the upcoming weeks wouldn't otherwise exist.
+  const scenarioWeeks = useMemo(
+    () =>
+      Array.from({ length: overallGrid.weekCount }, (_, i) => ({
+        value: `Week ${i + 1}`,
+        played: overallGrid.playedWeeks.includes(i + 1),
+      })),
+    [overallGrid]
+  );
+
+  // Opens on the next week to be played (or the last week once the season is done).
+  const defaultScenarioWeek = useMemo(() => {
+    const last = overallGrid.playedWeeks[overallGrid.playedWeeks.length - 1] ?? 0;
+    return `Week ${Math.min(last + 1, overallGrid.weekCount)}`;
+  }, [overallGrid]);
 
   useEffect(() => {
-    if (!scenarioWeeks.includes(scenarioWeek)) setScenarioWeek(scenarioWeeks[scenarioWeeks.length - 1] || "Week 12");
-  }, [scenarioWeeks, scenarioWeek]);
+    setScenarioWeek(defaultScenarioWeek);
+  }, [season, defaultScenarioWeek]);
 
   const pprByPlayer = useMemo(() => {
     const map = new Map<string, number>();
@@ -1561,13 +1589,13 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
   const scenarioRows = useMemo(() => {
     return players
       .map((name) => {
-        const currentScores = buildPlayerWeekScores(scenarioSeasonScores, name, scenarioWeek);
-        const projectedScores = buildPlayerWeekScores(scenarioSeasonScores, name, scenarioWeek, scenarioInputs[name]);
+        const currentScores = buildPlayerWeekScores(scenarioSeasonScores, name, scenarioMode, scenarioWeek);
+        const projectedScores = buildPlayerWeekScores(scenarioSeasonScores, name, scenarioMode, scenarioWeek, scenarioInputs[name]);
         const currentTotal = sumBestScores(currentScores, 9);
         const projectedTotal = sumBestScores(projectedScores, 9);
         const projectedScore = scenarioInputs[name] ?? "";
         const ppr = pprByPlayer.get(name) || 0;
-        const currentRank = getCurrentRank(dashboardStandings, name);
+        const currentRank = getCurrentRank(seasonStandings, name);
 
         return {
           name,
@@ -1588,7 +1616,16 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
         return b.ppr - a.ppr;
       })
       .map((row, index) => ({ ...row, projectedRank: index + 1 }));
-  }, [players, scenarioSeasonScores, scenarioWeek, scenarioInputs, pprByPlayer, dashboardStandings]);
+  }, [players, scenarioSeasonScores, scenarioMode, scenarioWeek, scenarioInputs, pprByPlayer, seasonStandings]);
+
+  // While a box is being edited the rows keep the order they had; the Projected Rank column still updates.
+  const scenarioDisplayRows = useMemo(() => {
+    if (!scenarioFrozenOrder) return scenarioRows;
+    const position = new Map(scenarioFrozenOrder.map((name, index) => [name, index]));
+    return [...scenarioRows].sort(
+      (a, b) => (position.get(a.name) ?? Infinity) - (position.get(b.name) ?? Infinity) || a.projectedRank - b.projectedRank
+    );
+  }, [scenarioRows, scenarioFrozenOrder]);
 
   const scenarioSelectedPlayer = player !== "All Players" ? player : scenarioRows[0]?.name || "";
   const selectedScenario = scenarioRows.find((row) => row.name === scenarioSelectedPlayer);
@@ -2073,19 +2110,39 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
         )}
 
         {tab === "scenarios" && (
-          <Card title="Final Week Scenarios">
+          <Card title="Scenarios">
             <div className="mb-4 rounded-xl border border-white/10 bg-brand-raised p-4 text-sm text-brand-textSecondary">
-              Enter a projected combined weekly score for the selected week. The calculator keeps each player's best 9 scores and ranks ties by highest single week, then season PPR.
+              Type a projected combined weekly score for any player and see where it would put them. Only each player&apos;s best {BEST_WEEKS_COUNTED} weeks count,
+              so a new score pushes out their lowest one (a missed week counts as 0). Ties go to the highest single week, then season PPR.
+              Click a player&apos;s score box to select them at the top.
             </div>
 
-            <div className="mb-4 flex flex-wrap gap-3">
-              <select className="field-control" value={scenarioWeek} onChange={(e) => setScenarioWeek(e.target.value)}>
-                {scenarioWeeks.map((w) => <option key={w}>{w}</option>)}
-              </select>
-              <button className="rounded-lg bg-brand-raisedHover px-3 py-2 text-sm font-bold" onClick={() => setScenarioInputs({})}>
+            <div className="mb-4 flex flex-wrap items-center gap-3">
+              <Segmented<ScenarioMode>
+                label="How the projected score is applied"
+                items={[
+                  { id: "lowest", label: "Replace lowest score" },
+                  { id: "week", label: "Pick a week" },
+                ]}
+                value={scenarioMode}
+                onChange={setScenarioMode}
+              />
+              {scenarioMode === "week" && (
+                <select className="field-control" aria-label="Week for the projected score" value={scenarioWeek} onChange={(e) => setScenarioWeek(e.target.value)}>
+                  {scenarioWeeks.map((w) => (
+                    <option key={w.value} value={w.value}>{w.played ? `${w.value} (already played)` : w.value}</option>
+                  ))}
+                </select>
+              )}
+              <button className="min-h-11 rounded-lg bg-brand-raisedHover px-3 text-sm font-bold" onClick={() => setScenarioInputs({})}>
                 Clear projected scores
               </button>
             </div>
+            {scenarioMode === "week" && scenarioWeeks.find((w) => w.value === scenarioWeek)?.played && (
+              <p className="mb-4 text-sm text-brand-textMuted">
+                {scenarioWeek} has already been played, so a projected score here replaces each player&apos;s real {scenarioWeek} score.
+              </p>
+            )}
 
             {selectedScenario && (
               <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -2098,10 +2155,14 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
             )}
 
             <ScenarioTable
-              rows={scenarioRows}
+              rows={scenarioDisplayRows}
               inputs={scenarioInputs}
               setInputs={setScenarioInputs}
               selectedPlayer={scenarioSelectedPlayer}
+              onSelect={setPlayer}
+              onEditStart={() => setScenarioFrozenOrder((current) => current ?? scenarioRows.map((row) => row.name))}
+              onEditEnd={() => setScenarioFrozenOrder(null)}
+              lowestLabel={scenarioMode === "lowest" ? "Score Replaced" : "Lowest Counted"}
             />
           </Card>
         )}
@@ -3597,11 +3658,19 @@ function ScenarioTable({
   inputs,
   setInputs,
   selectedPlayer,
+  onSelect,
+  onEditStart,
+  onEditEnd,
+  lowestLabel,
 }: {
   rows: any[];
   inputs: Record<string, string>;
   setInputs: any;
   selectedPlayer: string;
+  onSelect: (name: string) => void;
+  onEditStart: () => void;
+  onEditEnd: () => void;
+  lowestLabel: string;
 }) {
   return (
     <div className="scroll-shadow-x overflow-x-auto">
@@ -3612,7 +3681,7 @@ function ScenarioTable({
             <th>Player</th>
             <th>Current Rank</th>
             <th>Current Points</th>
-            <th>Lowest Counted</th>
+            <th>{lowestLabel}</th>
             <th>Projected Score</th>
             <th>Net Gain</th>
             <th>Projected Points</th>
@@ -3635,6 +3704,17 @@ function ScenarioTable({
                   min="0"
                   value={inputs[row.name] ?? ""}
                   placeholder="score"
+                  aria-label={`Projected score for ${row.name}`}
+                  onFocus={() => {
+                    onSelect(row.name);
+                    onEditStart();
+                  }}
+                  onBlur={(e) => {
+                    // Moving to another score box keeps the rows where they are.
+                    const next = e.relatedTarget;
+                    if (next instanceof HTMLInputElement && e.currentTarget.closest("table")?.contains(next)) return;
+                    onEditEnd();
+                  }}
                   onChange={(e) => {
                     const value = e.target.value;
                     setInputs((current) => ({ ...current, [row.name]: value }));
