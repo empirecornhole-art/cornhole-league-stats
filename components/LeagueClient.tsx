@@ -31,14 +31,14 @@ type Data = {
   weekScores?: any[];
 };
 
-type Tab = "dashboard" | "standings" | "weeks" | "photos" | "stats" | "alltime" | "badges" | "players" | "scenarios" | "compare" | "store";
-const TAB_IDS: Tab[] = ["dashboard", "standings", "weeks", "photos", "stats", "alltime", "badges", "players", "scenarios", "compare", "store"];
+type Tab = "dashboard" | "overall" | "standings" | "weeks" | "photos" | "stats" | "alltime" | "badges" | "players" | "scenarios" | "compare" | "store";
+const TAB_IDS: Tab[] = ["dashboard", "overall", "standings", "weeks", "photos", "stats", "alltime", "badges", "players", "scenarios", "compare", "store"];
 
-// The eleven views are grouped into six sections so the top-level choice stays
+// The twelve views are grouped into six sections so the top-level choice stays
 // short; a section with more than one view gets a second row of sub-tabs.
 // Tab ids are unchanged, so old shared links (?tab=alltime, ?tab=players&player=...) still land.
 const TAB_GROUPS: { id: string; label: string; tabs: { id: Tab; label: string }[] }[] = [
-  { id: "overview", label: "Overview", tabs: [{ id: "dashboard", label: "Overview" }] },
+  { id: "overview", label: "Overview", tabs: [{ id: "dashboard", label: "Overview" }, { id: "overall", label: "Week by week" }] },
   { id: "results", label: "Results", tabs: [{ id: "weeks", label: "Weekly results" }, { id: "photos", label: "Photos" }] },
   { id: "players", label: "Players", tabs: [{ id: "stats", label: "Season stats" }, { id: "players", label: "Profile" }, { id: "compare", label: "Compare" }] },
   { id: "records", label: "Records", tabs: [{ id: "alltime", label: "All-time" }, { id: "badges", label: "Badges" }] },
@@ -50,6 +50,7 @@ const TAB_GROUPS: { id: string; label: string; tabs: { id: Tab; label: string }[
 // here is hidden on that view instead of sitting there doing nothing.
 const TAB_FILTERS: Record<Tab, { season?: boolean; player?: boolean; week?: boolean }> = {
   dashboard: { season: true, week: true },
+  overall: { season: true, player: true },
   standings: { season: true, week: true },
   weeks: { season: true, player: true },
   photos: { season: true, week: true },
@@ -914,6 +915,90 @@ function getCurrentRank(standings: { name: string; points: number }[], playerNam
   return index >= 0 ? index + 1 : null;
 }
 
+// A season is 12 league nights and each player's best 9 count toward the total.
+const SEASON_WEEKS = 12;
+const BEST_WEEKS_COUNTED = 9;
+
+type OverallRow = {
+  name: string;
+  rank: number;
+  /** Index 0 is Week 1. null = the league hasn't played that week yet; 0 = it was played and this player wasn't there. */
+  scores: (number | null)[];
+  /** True for a score that doesn't count toward the total (only once a player has more than 9 weeks). */
+  dropped: boolean[];
+  weeksPlayed: number;
+  total: number;
+};
+
+// The old spreadsheet's "Overall" tab: every player's score for every week plus
+// the season total. A week the league played but the player missed is a 0, and a
+// week nobody has played yet is left empty so it isn't mistaken for a miss.
+// Ranks follow the official standings order (rankedNames) so they always match
+// the Overview leaderboard, including how ties were broken.
+function buildOverallGrid(scoreRows: any[], rankedNames: string[]) {
+  const byPlayer = new Map<string, { name: string; weeks: Map<number, number> }>();
+  const leaguePlayed = new Set<number>();
+
+  for (const row of scoreRows) {
+    const weekNumber = numberVal(row.WeekNumber || getWeek(row));
+    if (!weekNumber) continue;
+    const name = getPlayer(row);
+    const key = compact(name);
+    if (!key) continue;
+    const entry = byPlayer.get(key) || { name, weeks: new Map<number, number>() };
+    const score = numberVal(row.Score);
+    entry.weeks.set(weekNumber, score);
+    byPlayer.set(key, entry);
+    if (score > 0) leaguePlayed.add(weekNumber);
+  }
+
+  const playedWeeks = Array.from(leaguePlayed).sort((a, b) => a - b);
+  const weekCount = Math.max(SEASON_WEEKS, ...playedWeeks);
+  const dropCount = Math.max(0, playedWeeks.length - BEST_WEEKS_COUNTED);
+  const standingIndex = new Map(rankedNames.map((name, index) => [compact(name), index]));
+
+  const rows = Array.from(byPlayer.entries())
+    .map(([key, { name, weeks }]) => {
+      const scores: (number | null)[] = Array.from({ length: weekCount }, (_, i) =>
+        leaguePlayed.has(i + 1) ? weeks.get(i + 1) ?? 0 : null
+      );
+      // The lowest scores are the ones that don't count; a missed week (0) goes first.
+      const dropWeeks = new Set(
+        playedWeeks
+          .map((week) => ({ week, score: scores[week - 1] ?? 0 }))
+          .sort((a, b) => a.score - b.score || a.week - b.week)
+          .slice(0, dropCount)
+          .map((entry) => entry.week)
+      );
+      const dropped = scores.map((_, i) => dropWeeks.has(i + 1));
+      const total = scores.reduce<number>((sum, score, i) => (score !== null && !dropped[i] ? sum + score : sum), 0);
+      const weeksPlayed = scores.filter((score) => score !== null && score > 0).length;
+      const best = Math.max(0, ...scores.map((score) => score ?? 0));
+      return { key, name, scores, dropped, weeksPlayed, total, best };
+    })
+    .filter((row) => row.weeksPlayed > 0)
+    .sort((a, b) => {
+      const ai = standingIndex.get(a.key) ?? Infinity;
+      const bi = standingIndex.get(b.key) ?? Infinity;
+      if (ai !== bi) return ai - bi;
+      return b.total - a.total || b.best - a.best || a.name.localeCompare(b.name);
+    });
+
+  const grid: OverallRow[] = rows.map((row, index) => ({
+    name: row.name,
+    rank: index + 1,
+    scores: row.scores,
+    dropped: row.dropped,
+    weeksPlayed: row.weeksPlayed,
+    total: row.total,
+  }));
+  const attendance = Array.from({ length: weekCount }, (_, i) =>
+    leaguePlayed.has(i + 1) ? grid.filter((row) => (row.scores[i] ?? 0) > 0).length : null
+  );
+
+  return { rows: grid, weekCount, playedWeeks, attendance };
+}
+
 // Gold/silver/bronze treatment for the top 3 spots on a leaderboard. Ranks
 // below 3 get no special styling.
 function podiumStyle(rank: number) {
@@ -1244,15 +1329,21 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
     window.scrollTo({ top: 0 });
   };
 
-  const dashboardStandings = useMemo(() => {
-    if (dashboardWeek === "All Weeks") {
-      return (data?.standings || [])
+  // The official season order (what the Overview leaderboard shows), independent
+  // of whichever week is picked on the Overview.
+  const seasonStandings = useMemo(
+    () =>
+      (data?.standings || [])
         .filter((row) => isValidPlayerName(getPlayer(row)))
         .filter((row) => !season || getSeason(row, season) === season)
         .map((row) => ({ name: getPlayer(row), points: pointValue(row), raw: row }))
         .filter((row) => row.name && row.points > 0)
-        .sort((a, b) => b.points - a.points);
-    }
+        .sort((a, b) => b.points - a.points),
+    [data, season]
+  );
+
+  const dashboardStandings = useMemo(() => {
+    if (dashboardWeek === "All Weeks") return seasonStandings;
 
     const totals = new Map<string, number>();
     for (const row of allWeeklyMerged) {
@@ -1265,7 +1356,7 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
       .map(([name, points]) => ({ name, points, raw: {} }))
       .filter((row) => isValidPlayerName(row.name) && row.points > 0)
       .sort((a, b) => b.points - a.points);
-  }, [data, season, dashboardWeek, allWeeklyMerged]);
+  }, [seasonStandings, season, dashboardWeek, allWeeklyMerged]);
 
   const dashboardWeeks = useMemo(() => {
     const values = Array.from(
@@ -1445,6 +1536,11 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
   const scenarioSeasonScores = useMemo(
     () => weekScores.filter((row) => getSeason(row) === season && isValidPlayerName(getPlayer(row))),
     [weekScores, season]
+  );
+
+  const overallGrid = useMemo(
+    () => buildOverallGrid(scenarioSeasonScores, seasonStandings.map((row) => row.name)),
+    [scenarioSeasonScores, seasonStandings]
   );
 
   const scenarioWeeks = useMemo(() => {
@@ -1743,6 +1839,30 @@ export default function LeagueClient({ initialView }: { initialView?: React.Reac
               </div>
             </Card>
           </>
+        )}
+
+        {tab === "overall" && (
+          <Card
+            title="Overall: Week by Week"
+            actions={
+              <ShareMenu
+                path={`/leagues?tab=overall&season=${encodeURIComponent(season)}`}
+                title={`${season} Week by Week | Empire Cornhole League`}
+                text="Every player's score for every week of the season."
+                align="right"
+              />
+            }
+          >
+            <OverallGrid
+              grid={overallGrid}
+              highlight={selectedProfilePlayer}
+              onSelect={openPlayerProfile}
+              onOpenScenarios={() => {
+                setTab("scenarios");
+                window.scrollTo({ top: 0 });
+              }}
+            />
+          </Card>
         )}
 
         {tab === "weeks" && (
@@ -3099,6 +3219,153 @@ function RankChangeBadge({ change }: { change: number | null }) {
     return <span className="font-bold text-brand-up">▲{change}</span>;
   }
   return <span className="font-bold text-brand-down">▼{Math.abs(change)}</span>;
+}
+
+// Season grid: one row per player, a column per week, and the season total.
+// Header cells sort, so tapping a week shows who scored most that night.
+function OverallGrid({
+  grid,
+  highlight,
+  onSelect,
+  onOpenScenarios,
+}: {
+  grid: ReturnType<typeof buildOverallGrid>;
+  highlight?: string;
+  onSelect: (name: string) => void;
+  onOpenScenarios: () => void;
+}) {
+  const { rows, weekCount, playedWeeks, attendance } = grid;
+  const [sort, setSort] = useState<{ key: string; dir: SortDirection }>({ key: "rank", dir: "asc" });
+
+  const sorted = useMemo(() => {
+    const dir = sort.dir === "asc" ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      if (sort.key === "name") return a.name.localeCompare(b.name) * dir || a.rank - b.rank;
+      const pick = (row: OverallRow) =>
+        sort.key === "rank" ? row.rank
+        : sort.key === "total" ? row.total
+        : sort.key === "played" ? row.weeksPlayed
+        : row.scores[Number(sort.key.slice(1)) - 1] ?? -1;
+      const diff = pick(a) - pick(b);
+      return diff ? diff * dir : a.rank - b.rank;
+    });
+  }, [rows, sort]);
+
+  // Picking a player in the filter bar brings their row into view.
+  useEffect(() => {
+    if (!highlight) return;
+    document.getElementById(`overall-row-${compact(highlight)}`)?.scrollIntoView({ block: "center" });
+  }, [highlight, rows.length]);
+
+  if (!rows.length) {
+    return <p className="text-brand-textMuted">No scores yet for this season. Check back after the first league night.</p>;
+  }
+
+  const sortBy = (key: string, firstDir: SortDirection) =>
+    setSort((current) => (current.key === key ? { key, dir: current.dir === "asc" ? "desc" : "asc" } : { key, dir: firstDir }));
+  const ariaSort = (key: string) => (sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : "none");
+  const arrow = (key: string) => (sort.key === key ? (sort.dir === "asc" ? " ▲" : " ▼") : "");
+  const headBtn = "min-h-9 whitespace-nowrap rounded-md px-1 font-semibold transition-colors duration-150 hover:text-brand-text";
+
+  const lastPlayed = playedWeeks[playedWeeks.length - 1];
+  const toGo = Math.max(0, SEASON_WEEKS - playedWeeks.length);
+  const showDrops = playedWeeks.length > BEST_WEEKS_COUNTED;
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-col gap-3 rounded-xl border border-white/10 bg-brand-raised p-4 text-sm text-brand-textSecondary md:flex-row md:items-center md:justify-between">
+        <p>
+          Each player&apos;s best {BEST_WEEKS_COUNTED} of {SEASON_WEEKS} weeks count toward the total. A <span className="font-semibold text-brand-text">0</span> means they didn&apos;t play that week
+          {toGo > 0 && <>, and a dash means that week hasn&apos;t been played yet</>}.
+          {showDrops && <> Faded, crossed-out scores don&apos;t count.</>}
+          {lastPlayed ? ` Through Week ${lastPlayed}${toGo > 0 ? `, ${toGo} to go` : ""}.` : ""}
+        </p>
+        <button
+          type="button"
+          onClick={onOpenScenarios}
+          className="min-h-11 shrink-0 rounded-full border border-white/15 px-5 text-[0.9375rem] font-semibold text-brand-textSecondary transition-colors duration-150 hover:border-white/35 hover:text-brand-text"
+        >
+          Try what-if scores
+        </button>
+      </div>
+
+      <div className="scroll-shadow-x overflow-x-auto">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th className="sticky left-0 z-10 bg-brand-panel">
+                <button type="button" className={headBtn} onClick={() => sortBy("rank", "asc")} aria-label="Sort by rank">#{arrow("rank")}</button>
+                <button type="button" className={`${headBtn} ml-1`} onClick={() => sortBy("name", "asc")} aria-label="Sort by player name">Player{arrow("name")}</button>
+              </th>
+              {Array.from({ length: weekCount }, (_, i) => {
+                const key = `w${i + 1}`;
+                const played = playedWeeks.includes(i + 1);
+                return (
+                  <th key={key} aria-sort={ariaSort(key)} className="!px-1" style={{ textAlign: "right" }}>
+                    <button type="button" className={`${headBtn} ${played ? "" : "opacity-50"}`} onClick={() => sortBy(key, "desc")} aria-label={`Sort by Week ${i + 1}`}>
+                      Wk {i + 1}{arrow(key)}
+                    </button>
+                  </th>
+                );
+              })}
+              <th aria-sort={ariaSort("played")} className="!px-1" style={{ textAlign: "right" }}>
+                <button type="button" className={headBtn} onClick={() => sortBy("played", "desc")}>Played{arrow("played")}</button>
+              </th>
+              <th aria-sort={ariaSort("total")} className="!pl-1" style={{ textAlign: "right" }}>
+                <button type="button" className={`${headBtn} text-brand-text`} onClick={() => sortBy("total", "desc")}>Total{arrow("total")}</button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((row) => {
+              const mine = row.name === highlight;
+              return (
+                <tr key={row.name} id={`overall-row-${compact(row.name)}`} className={`scroll-mt-48 ${mine ? "bg-brand-orange/10" : ""}`}>
+                  <td className={`sticky left-0 z-10 max-w-[9.5rem] !pr-2 md:max-w-none md:whitespace-nowrap md:!pr-4 ${mine ? "bg-[#2a1812]" : "bg-brand-panel"}`}>
+                    <div className="flex items-baseline">
+                    <span className="w-6 shrink-0 text-brand-textMuted md:w-7">{row.rank}</span>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(row.name)}
+                      className={`max-w-[7rem] text-left font-semibold leading-tight hover:underline md:max-w-none ${mine ? "text-brand-orange" : "text-brand-text"}`}
+                    >
+                      {row.name}
+                    </button>
+                    </div>
+                  </td>
+                  {row.scores.map((score, i) => (
+                    <td key={i} className="!px-1 text-right">
+                      {score === null ? (
+                        <span className="text-brand-textFaint/50" aria-label="not played yet">–</span>
+                      ) : row.dropped[i] ? (
+                        <span className="text-brand-textFaint line-through decoration-white/40" title="Doesn't count toward the total">{score}</span>
+                      ) : score === 0 ? (
+                        <span className="text-brand-textFaint">0</span>
+                      ) : (
+                        <span className="text-brand-text">{score}</span>
+                      )}
+                    </td>
+                  ))}
+                  <td className="!px-1 text-right text-brand-textSecondary">{row.weeksPlayed}</td>
+                  <td className="!pl-1 text-right text-lg font-bold text-brand-text">{formatValue(row.total, 0)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-white/15">
+              <td className="sticky left-0 z-10 bg-brand-panel text-[0.8125rem] font-semibold text-brand-textMuted">Players that night</td>
+              {attendance.map((count, i) => (
+                <td key={i} className="!px-1 text-right text-[0.8125rem] text-brand-textMuted">{count === null ? "–" : count}</td>
+              ))}
+              <td />
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function WeeklyTable({ rows }: { rows: any[] }) {

@@ -27,8 +27,18 @@ export function mockLeagueData(): LeagueData {
   const weekly: Record<string, any>[] = [];
   const eventStats: Record<string, any>[] = [];
   const stats: Record<string, any>[] = [];
+  const weekScores: Record<string, any>[] = [];
   NAMES.forEach((name, i) => {
-    standings.push({ Season: SEASON, Player: name, Overall: 220 - i * 7 - (i % 3) });
+    // One combined score per league night (0 = missed it), like the real season_week_scores.
+    const nights: number[] = [];
+    for (let w = 1; w <= WEEKS; w++) {
+      const missed = i > 1 && (i * 3 + w * 5) % (4 + (i % 4)) === 0;
+      const score = missed ? 0 : Math.max(8, 62 - i * 2 - ((w * 7 + i * 3) % 11));
+      nights.push(score);
+      weekScores.push({ Season: SEASON, Player: name, playerName: name, Week: `Week ${w}`, WeekNumber: w, Score: score });
+    }
+    const best9 = [...nights].sort((a, b) => b - a).slice(0, 9).reduce((a, b) => a + b, 0);
+    standings.push({ Season: SEASON, Player: name, Overall: best9 });
     for (let w = 1; w <= WEEKS; w++) {
       for (const type of ["Swap", "Blind"]) {
         const points = Math.max(1, 30 - i - (w % 4) + (type === "Blind" ? -8 : 0));
@@ -58,7 +68,8 @@ export function mockLeagueData(): LeagueData {
       "Bags On %": (62 - i * 0.6).toFixed(2),
     });
   });
-  return { seasons: [SEASON], players: NAMES, standings, weekly, eventStats, stats, lastUpdated: new Date().toISOString() };
+  standings.sort((a, b) => b.Overall - a.Overall);
+  return { seasons: [SEASON], players: NAMES, standings, weekly, eventStats, stats, weekScores, lastUpdated: new Date().toISOString() };
 }
 
 // A portrait stand-in "photo" (two people and a board) in a different color per index,
