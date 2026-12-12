@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FOLLOW_KINDS, KIND_INFO, shortDay, type FollowKind, type FollowSchedule } from "../../lib/followSchedule";
 
 type FollowItem = { kind: FollowKind; label: string; date: string; state: string; note: string; key: string };
@@ -46,6 +46,12 @@ type Plan = {
   videos: number;
 };
 
+function mergeSchedule(current: FollowSchedule, change: Partial<Record<FollowKind, Partial<{ on: boolean; day: number }>>>): FollowSchedule {
+  const next: any = { ...current };
+  for (const kind of FOLLOW_KINDS) if (change[kind]) next[kind] = { ...current[kind], ...change[kind] };
+  return next;
+}
+
 function formatWhen(iso: string) {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -60,6 +66,11 @@ export default function AutoPostPanel({ password, season, week }: { password: st
   const [message, setMessage] = useState("");
   const [reelUrl, setReelUrl] = useState("");
   const [schedule, setSchedule] = useState<FollowItem[]>([]);
+  const [saveError, setSaveError] = useState("");
+  // What the server last confirmed (to roll back to if a save fails) and a queue so quick clicks save in order.
+  const confirmed = useRef<Settings | null>(null);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
 
   async function call(body: Record<string, any>) {
     const res = await fetch("/api/admin/auto-post", {
@@ -77,6 +88,7 @@ export default function AutoPostPanel({ password, season, week }: { password: st
     call({ action: "get" })
       .then((d) => {
         if (cancelled) return;
+        confirmed.current = d.settings;
         setSettings(d.settings);
         setPlan(d.plan);
         setSchedule(d.schedule || []);
@@ -88,25 +100,34 @@ export default function AutoPostPanel({ password, season, week }: { password: st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [password]);
 
-  async function save(patch: Partial<Settings>) {
-    if (!settings) return;
-    const next = { ...settings, ...patch };
-    setSettings(next);
+  // Saves only the setting that was changed (the server merges it into what is stored), so one setting
+  // that can't be saved never blocks or undoes the others. Quick clicks are saved one after another.
+  function save(patch: Partial<Settings>) {
+    setSaveError("");
     setMessage("");
-    try {
-      const d = await call({ action: "save", ...next });
-      setSettings(d.settings);
-      setPlan(d.plan);
-      setSchedule(d.schedule || []);
-    } catch (e: any) {
-      setSettings(settings);
-      setMessage(e.message);
-    }
+    setSettings((prev) => (prev ? { ...prev, ...patch, schedule: patch.schedule ? mergeSchedule(prev.schedule, patch.schedule) : prev.schedule } : prev));
+    pending.current += 1;
+    queue.current = queue.current.then(async () => {
+      try {
+        const d = await call({ action: "save", ...patch });
+        confirmed.current = d.settings;
+        // Only show the server's copy once nothing newer is waiting, so boxes never jump back mid-click.
+        if (pending.current === 1) {
+          setSettings(d.settings);
+          setPlan(d.plan);
+          setSchedule(d.schedule || []);
+        }
+      } catch (e: any) {
+        setSaveError(e.message || "Could not save that change.");
+        if (confirmed.current) setSettings(confirmed.current);
+      } finally {
+        pending.current -= 1;
+      }
+    });
   }
 
   function saveKind(kind: FollowKind, patch: Partial<{ on: boolean; day: number }>) {
-    if (!settings) return;
-    save({ schedule: { ...settings.schedule, [kind]: { ...settings.schedule[kind], ...patch } } });
+    save({ schedule: { [kind]: patch } as any });
   }
 
   async function run(action: "check" | "run" | "preview" | "followups-check" | "followups-run") {
@@ -146,6 +167,12 @@ export default function AutoPostPanel({ password, season, week }: { password: st
       {settings?.tableMissing && (
         <p className="mt-3 rounded-lg border border-amber-400/40 p-3 font-sans text-xs text-amber-300">
           One-time setup needed: run auto-post.sql in Supabase (SQL Editor), then reload this page.
+        </p>
+      )}
+
+      {saveError && (
+        <p role="alert" className="mt-3 rounded-lg border border-amber-400/40 p-3 font-sans text-xs text-amber-300">
+          That change was not saved: {saveError}
         </p>
       )}
 
