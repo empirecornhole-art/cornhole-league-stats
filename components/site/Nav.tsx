@@ -10,6 +10,7 @@ const NAV_LINKS = [
   { href: "/leagues", label: "League" },
   { href: "/recaps", label: "Recaps" },
   { href: "/events", label: "Events" },
+  { href: "/jerseys", label: "Jerseys" },
   { href: "/contact", label: "Contact" },
 ];
 

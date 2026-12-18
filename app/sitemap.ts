@@ -27,6 +27,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/leagues`, changeFrequency: "weekly", priority: 0.9 },
     { url: `${SITE_URL}/recaps`, changeFrequency: "weekly", priority: 0.8 },
     { url: `${SITE_URL}/events`, changeFrequency: "weekly", priority: 0.8 },
+    { url: `${SITE_URL}/jerseys`, changeFrequency: "monthly", priority: 0.6 },
     ...recaps.map((recap) => ({
       url: `${SITE_URL}/recaps/${recap.slug}`,
       lastModified: recap.updated ? new Date(recap.updated) : undefined,
