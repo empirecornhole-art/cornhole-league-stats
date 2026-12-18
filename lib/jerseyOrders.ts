@@ -1,9 +1,9 @@
 import { getSupabaseAdmin } from "./supabaseAdmin";
 import { getSiteSettings } from "./settings";
 
-import { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS } from "./jerseyOptions";
+import { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS, PAY_METHODS } from "./jerseyOptions";
 
-export { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS };
+export { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS, PAY_METHODS };
 
 export type JerseyItem = {
   style: string;
@@ -18,6 +18,7 @@ export type JerseyOrderInput = {
   name: string;
   email: string;
   phone: string;
+  pay_method: string;
   notes: string;
   items: JerseyItem[];
 };
@@ -36,7 +37,7 @@ const LIMITS = { name: 120, email: 254, phone: 40, notes: 2000, style_other: 300
 const str = (v: unknown) => String(v ?? "").trim();
 
 /**
- * Trims and validates an order. Errors are keyed by field: "name", "contact",
+ * Trims and validates an order. Errors are keyed by field: "name", "email", "pay_method",
  * or "items.<index>.<field>" for a single item.
  */
 export function validateJerseyOrder(body: any): { input: JerseyOrderInput; errors: Record<string, string> } {
@@ -45,6 +46,7 @@ export function validateJerseyOrder(body: any): { input: JerseyOrderInput; error
     name: str(body?.name),
     email: str(body?.email),
     phone: str(body?.phone),
+    pay_method: str(body?.pay_method),
     notes: str(body?.notes),
     items: rawItems.map((item: any) => ({
       style: str(item?.style),
@@ -58,8 +60,10 @@ export function validateJerseyOrder(body: any): { input: JerseyOrderInput; error
 
   const errors: Record<string, string> = {};
   if (!input.name) errors.name = "Please add your name.";
-  if (!input.email && !input.phone) errors.contact = "Add an email or phone number so we can reach you about your order.";
-  if (input.email && !EMAIL_PATTERN.test(input.email)) errors.email = "That email doesn't look right.";
+  // Payment links go out by email, so email is required; phone is a backup.
+  if (!input.email) errors.email = "Please add your email. We'll send your payment details there.";
+  else if (!EMAIL_PATTERN.test(input.email)) errors.email = "That email doesn't look right.";
+  if (!(PAY_METHODS as readonly string[]).includes(input.pay_method)) errors.pay_method = "Pick how you'd like to pay.";
   if (input.name.length > LIMITS.name) errors.name = "That name is too long.";
   if (input.email.length > LIMITS.email) errors.email = "That email is too long.";
   if (input.phone.length > LIMITS.phone) errors.phone = "That phone number is too long.";
@@ -138,10 +142,10 @@ export async function sendJerseyOrderEmail(input: JerseyOrderInput): Promise<boo
         `${i + 1}. ${styleLabel(item)} | ${item.color} | ${item.size} | Back: ${item.back_name || "(none)"} | Sleeve #: ${item.sleeve_number || "(none)"}`
     );
     const contact = [input.email, input.phone].filter(Boolean).join(" / ");
-    const text = `New jersey order\n\nName: ${input.name}\nContact: ${contact}\n\n${lines.join("\n")}${input.notes ? `\n\nNotes: ${input.notes}` : ""}`;
+    const text = `New jersey order\n\nName: ${input.name}\nContact: ${contact}\nPaying by: ${input.pay_method}\n\n${lines.join("\n")}${input.notes ? `\n\nNotes: ${input.notes}` : ""}`;
     const html = `<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#111">
       <h2 style="margin:0 0 12px">New jersey order</h2>
-      <p><strong>${escapeHtml(input.name)}</strong><br>${escapeHtml(contact)}</p>
+      <p><strong>${escapeHtml(input.name)}</strong><br>${escapeHtml(contact)}<br>Paying by: <strong>${escapeHtml(input.pay_method)}</strong></p>
       <ol>${lines.map((l) => `<li>${escapeHtml(l.replace(/^\d+\. /, ""))}</li>`).join("")}</ol>
       ${input.notes ? `<p style="white-space:pre-wrap">Notes: ${escapeHtml(input.notes)}</p>` : ""}
       <p style="color:#666;font-size:13px">All orders are in /admin under Jersey orders.</p>

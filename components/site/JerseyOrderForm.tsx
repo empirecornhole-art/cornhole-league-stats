@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS } from "../../lib/jerseyOptions";
+import { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS, PAY_METHODS, STARTING_PRICE } from "../../lib/jerseyOptions";
 
 type Item = { style: string; style_other: string; color: string; size: string; back_name: string; sleeve_number: string };
 type Status = "idle" | "sending" | "sent" | "error";
@@ -10,7 +10,7 @@ const INPUT =
   "mt-2 w-full rounded-xl border bg-brand-bg px-4 py-3.5 font-sans text-base text-brand-text placeholder:text-brand-textFaint focus:border-brand-orange focus:outline-none";
 
 const EMPTY_ITEM: Item = { style: "", style_other: "", color: "", size: "", back_name: "", sleeve_number: "" };
-const EMPTY = { name: "", email: "", phone: "", notes: "" };
+const EMPTY = { name: "", email: "", phone: "", pay_method: "", notes: "" };
 
 function Chips({
   label,
@@ -77,7 +77,7 @@ export default function JerseyOrderForm() {
 
   function update(field: keyof typeof EMPTY, value: string) {
     setValues((v) => ({ ...v, [field]: value }));
-    clearError(field, field === "email" || field === "phone" ? "contact" : field);
+    clearError(field);
   }
 
   function updateItem(index: number, field: keyof Item, value: string) {
@@ -142,8 +142,8 @@ export default function JerseyOrderForm() {
         </div>
         <h2 className="heading-card">Order received</h2>
         <p className="font-sans text-sm text-brand-textSecondary">
-          Thanks! We got your order for {sentCount} item{sentCount === 1 ? "" : "s"}. You don&apos;t pay anything yet. We&apos;ll reach
-          out with payment details before the order goes in.
+          Thanks! We got your order for {sentCount} item{sentCount === 1 ? "" : "s"}. You don&apos;t pay anything yet. We&apos;ll email you
+          payment details before the order goes in.
         </p>
         <button type="button" onClick={() => setStatus("idle")} className="btn-secondary mt-2">
           Place another order
@@ -198,7 +198,7 @@ export default function JerseyOrderForm() {
             type="email"
             autoComplete="email"
             inputMode="email"
-            className={`${INPUT} ${border("email") === "border-white/15" ? border("contact") : border("email")}`}
+            className={`${INPUT} ${border("email")}`}
             placeholder="you@email.com"
             value={values.email}
             onChange={(e) => update("email", e.target.value)}
@@ -208,14 +208,14 @@ export default function JerseyOrderForm() {
         </div>
         <div>
           <label htmlFor="jersey-phone" className="field-label">
-            Phone
+            Phone <span className="font-normal text-brand-textFaint">(optional)</span>
           </label>
           <input
             id="jersey-phone"
             type="tel"
             autoComplete="tel"
             inputMode="tel"
-            className={`${INPUT} ${border("phone") === "border-white/15" ? border("contact") : border("phone")}`}
+            className={`${INPUT} ${border("phone")}`}
             placeholder="(555) 555-5555"
             value={values.phone}
             onChange={(e) => update("phone", e.target.value)}
@@ -224,7 +224,28 @@ export default function JerseyOrderForm() {
           {errorText("phone")}
         </div>
       </div>
-      {errors.contact ? errorText("contact") : <p className="-mt-3 font-sans text-sm text-brand-textMuted">Email or phone, whichever you check more.</p>}
+      <p className="-mt-3 font-sans text-sm text-brand-textMuted">We&apos;ll email your payment link here.</p>
+
+      <div>
+        <label htmlFor="jersey-pay" className="field-label">
+          How would you like to pay?
+        </label>
+        <select
+          id="jersey-pay"
+          className={`${INPUT} ${border("pay_method")}`}
+          value={values.pay_method}
+          onChange={(e) => update("pay_method", e.target.value)}
+          {...a11y("pay_method")}
+        >
+          <option value="">Pick one</option>
+          {PAY_METHODS.map((method) => (
+            <option key={method} value={method}>
+              {method}
+            </option>
+          ))}
+        </select>
+        {errorText("pay_method")}
+      </div>
 
       {items.map((item, i) => {
         const k = (f: string) => `items.${i}.${f}`;
@@ -352,7 +373,9 @@ export default function JerseyOrderForm() {
         <button type="submit" className="btn-primary self-start disabled:opacity-60" disabled={status === "sending"}>
           {status === "sending" ? "Sending..." : `Place order (${items.length} item${items.length === 1 ? "" : "s"})`}
         </button>
-        <p className="font-sans text-sm text-brand-textMuted">No payment now. We&apos;ll send you a payment link before the order goes in.</p>
+        <p className="font-sans text-sm text-brand-textMuted">
+          Starting at ${STARTING_PRICE} per jersey. No payment now: we&apos;ll email you a payment link before the order goes in.
+        </p>
       </div>
     </form>
   );

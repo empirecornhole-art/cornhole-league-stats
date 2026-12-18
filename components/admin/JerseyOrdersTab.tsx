@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 type Item = { style: string; style_other: string; color: string; size: string; back_name: string; sleeve_number: string };
-type Order = { id: string; created_at: string; name: string; email: string; phone: string; notes: string; items: Item[]; paid: boolean };
+type Order = { id: string; created_at: string; name: string; email: string; phone: string; pay_method?: string; notes: string; items: Item[]; paid: boolean };
 
 const styleLabel = (item: Item) => (item.style === "Other" ? `Other: ${item.style_other}` : item.style);
 
@@ -13,7 +13,7 @@ function csvCell(value: string) {
 
 // One line per item, oldest first, ready to send to the jersey maker.
 function buildCsv(orders: Order[]) {
-  const header = ["Ordered", "Customer", "Email", "Phone", "Style", "Color", "Size", "Name on back", "Sleeve #", "Paid", "Notes"];
+  const header = ["Ordered", "Customer", "Email", "Phone", "Style", "Color", "Size", "Name on back", "Sleeve #", "Pay by", "Paid", "Notes"];
   const rows = [...orders].reverse().flatMap((o) =>
     (o.items || []).map((item) => [
       new Date(o.created_at).toLocaleDateString(),
@@ -25,6 +25,7 @@ function buildCsv(orders: Order[]) {
       item.size,
       (item.back_name || "").toUpperCase(),
       item.sleeve_number,
+      o.pay_method || "",
       o.paid ? "Yes" : "No",
       o.notes,
     ])
@@ -182,6 +183,11 @@ export default function JerseyOrdersTab({ password }: { password: string }) {
                 </li>
               ))}
             </ul>
+            {o.pay_method && (
+              <p className="mt-2 font-sans text-sm text-brand-textSecondary">
+                Paying by <strong className="text-brand-text">{o.pay_method}</strong>
+              </p>
+            )}
             {o.notes && <p className="mt-2 whitespace-pre-wrap font-sans text-sm text-brand-textSecondary">Notes: {o.notes}</p>}
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <button

@@ -18,3 +18,6 @@ create index if not exists jersey_orders_created_at_idx on jersey_orders (create
 -- Row level security on with no policies: only the server (service role key)
 -- can read or write. Orders are never readable from the browser.
 alter table jersey_orders enable row level security;
+
+-- Added Dec 2026: how the customer wants to pay (Venmo, PayPal, Cash, Card).
+alter table jersey_orders add column if not exists pay_method text not null default '';

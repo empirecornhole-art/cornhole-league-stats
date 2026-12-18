@@ -3,11 +3,12 @@ import Image from "next/image";
 import HeroThreads from "../../components/site/HeroThreads";
 import FadeIn from "../../components/site/FadeIn";
 import JerseyOrderForm from "../../components/site/JerseyOrderForm";
+import { STARTING_PRICE } from "../../lib/jerseyOptions";
 
 export const metadata: Metadata = {
   title: "Order Your Empire Jersey",
   description:
-    "Order an Empire Cornhole jersey, women's cut, 1/4 zip or hoodie in black or orange/black, with your name on the back and number on the sleeve.",
+    "Order an Empire Cornhole jersey, starting at $45: crew, women's cut, 1/4 zip or hoodie in black or orange/black, with your name on the back and number on the sleeve.",
   alternates: { canonical: "/jerseys" },
   openGraph: { images: ["/jerseys/empire-jersey.jpg"] },
 };
@@ -33,6 +34,9 @@ export default function JerseysPage() {
           <h1 className="heading-page mt-4">Order your Empire jersey</h1>
           <p className="mx-auto mt-5 max-w-xl font-sans text-lg text-brand-textSecondary">
             Pick your style, color and size, and add your name and sleeve number. Order now, pay later.
+          </p>
+          <p className="mt-6 inline-flex items-baseline gap-2 rounded-full bg-brand-panel px-5 py-2.5 font-sans text-brand-textSecondary">
+            Starting at <span className="text-2xl font-bold text-brand-orange">${STARTING_PRICE}</span> per jersey
           </p>
         </FadeIn>
       </section>
