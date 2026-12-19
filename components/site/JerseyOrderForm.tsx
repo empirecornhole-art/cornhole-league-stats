@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS, PAY_METHODS, STARTING_PRICE } from "../../lib/jerseyOptions";
+import { JERSEY_COLORS, JERSEY_SIZES, JERSEY_STYLES, MAX_ITEMS, PAY_METHODS } from "../../lib/jerseyOptions";
 
 type Item = { style: string; style_other: string; color: string; size: string; back_name: string; sleeve_number: string };
 type Status = "idle" | "sending" | "sent" | "error";
@@ -374,7 +374,7 @@ export default function JerseyOrderForm() {
           {status === "sending" ? "Sending..." : `Place order (${items.length} item${items.length === 1 ? "" : "s"})`}
         </button>
         <p className="font-sans text-sm text-brand-textMuted">
-          Starting at ${STARTING_PRICE} per jersey. No payment now: we&apos;ll email you a payment link before the order goes in.
+          No payment now: we&apos;ll email you a payment link before the order goes in.
         </p>
       </div>
     </form>
