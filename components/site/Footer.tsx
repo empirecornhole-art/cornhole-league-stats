@@ -105,6 +105,9 @@ export default async function Footer() {
 
         <div className="mt-12 flex flex-col items-center justify-center gap-4 border-t border-white/10 pt-8 font-sans text-xs text-brand-textFaint md:flex-row">
           <span>&copy; 2026 Empire Cornhole League. All rights reserved.</span>
+          <Link href="/privacy" className="transition duration-200 hover:text-brand-orange">
+            Privacy Policy
+          </Link>
         </div>
       </div>
     </footer>
