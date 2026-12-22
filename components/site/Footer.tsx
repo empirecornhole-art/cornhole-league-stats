@@ -108,6 +108,9 @@ export default async function Footer() {
           <Link href="/privacy" className="transition duration-200 hover:text-brand-orange">
             Privacy Policy
           </Link>
+          <Link href="/terms" className="transition duration-200 hover:text-brand-orange">
+            Terms of Service
+          </Link>
         </div>
       </div>
     </footer>
